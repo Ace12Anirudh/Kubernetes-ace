@@ -1,0 +1,102 @@
+# README: Quick commands to install Kubernetes tools, create an EKS cluster, run a sample app, and cleanup
+# Copy & paste these commands in your EC2 SSH session. Adjust variables (CLUSTER_NAME, REGION, NODE_TYPE) as needed.
+
+# -----------------------
+# 0) Variables (edit)
+# -----------------------
+CLUSTER_NAME="my-cluster"
+REGION="us-east-1"
+NODE_TYPE="t3.medium"
+NODE_COUNT=2
+
+# If you don't have an instance role with EKS permissions, export AWS creds:
+# export AWS_ACCESS_KEY_ID="..."
+# export AWS_SECRET_ACCESS_KEY="..."
+# export AWS_DEFAULT_REGION="$REGION"
+export AWS_DEFAULT_REGION="$REGION"
+
+# -----------------------
+# 1) Update & install deps
+# -----------------------
+sudo yum update -y || sudo apt-get update -y    # Update package lists (Amazon Linux/RHEL or Ubuntu)
+sudo yum install -y curl unzip jq || sudo apt-get install -y curl unzip jq
+
+# -----------------------
+# 2) Install AWS CLI v2
+# -----------------------
+curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+unzip -o /tmp/awscliv2.zip -d /tmp
+sudo /tmp/aws/install --update
+aws --version                                     # verify installed
+
+# -----------------------
+# 3) Install eksctl (creates EKS clusters)
+# -----------------------
+curl --silent --location "https://github.com/weaveworks/eksctl/releases/latest/download/eksctl_$(uname -s)_amd64.tar.gz" \
+    | tar xz -C /tmp
+sudo mv /tmp/eksctl /usr/local/bin
+eksctl version                                     # verify installed
+
+# -----------------------
+# 4) Install kubectl
+# -----------------------
+KUBECTL_VER=$(curl -L -s https://dl.k8s.io/release/stable.txt)
+curl -LO "https://dl.k8s.io/release/${KUBECTL_VER}/bin/linux/amd64/kubectl"
+chmod +x kubectl
+sudo mv kubectl /usr/local/bin/
+kubectl version --client=true                       # verify installed
+
+# -----------------------
+# 5) Create EKS cluster (managed nodegroup)
+# -----------------------
+# Creates VPC, control plane, managed nodegroup. This can take ~10-20+ minutes.
+eksctl create cluster \
+    --name "$CLUSTER_NAME" \
+    --region "$REGION" \
+    --nodegroup-name "standard-workers" \
+    --node-type "$NODE_TYPE" \
+    --nodes "$NODE_COUNT" \
+    --nodes-min 1 \
+    --nodes-max 3 \
+    --managed
+
+# -----------------------
+# 6) Confirm kubeconfig and cluster access
+# -----------------------
+# eksctl writes kubeconfig automatically. Alternatively:
+# aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$REGION"
+kubectl get nodes --show-labels
+kubectl get pods --all-namespaces
+
+# -----------------------
+# 7) Deploy a sample nginx app and expose it via LoadBalancer
+# -----------------------
+kubectl create deployment nginx --image=nginx
+kubectl expose deployment nginx --type=LoadBalancer --port=80 --target-port=80
+kubectl get svc -w                                   # watch until EXTERNAL-IP of nginx service appears
+
+# Example: check pods and scale
+kubectl get pods
+kubectl scale deployment nginx --replicas=3
+kubectl get pods
+
+# -----------------------
+# 8) Delete sample app
+# -----------------------
+kubectl delete svc nginx
+kubectl delete deployment nginx
+
+# -----------------------
+# 9) Delete EKS cluster (cleanup to avoid charges)
+# -----------------------
+# This removes cluster, nodegroups, and VPC created by eksctl.
+eksctl delete cluster --name "$CLUSTER_NAME" --region "$REGION"
+
+# -----------------------
+# Notes / tips
+# -----------------------
+# - Ensure your EC2 has an IAM role or credentials with eks:*, iam:*, ec2:*, cloudformation:* etc. for cluster creation.
+# - EKS creation can take 10–30 minutes. Monitor with eksctl logs output.
+# - Adjust node type/count per workload and cost.
+# - To view logs: kubectl logs <pod-name>
+# - To run kubectl as a specific context: kubectl config get-contexts && kubectl config use-context <context>

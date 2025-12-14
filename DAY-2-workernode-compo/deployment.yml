@@ -1,0 +1,21 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workernode-deployment
+  labels:
+    app: workernode
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: workernode
+  template:
+    metadate:
+      labels:
+        app: workernode
+    spec:
+      containers:
+        - name: workernode-container
+          image: nginx:latest
+          ports:
+            - containerPort: 80
